@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0d1117">
+<title>흔들어 커밋 — 게이지를 채워 커밋 메시지를 뽑자</title>
+<style>
+  :root { --bg:#0d1117; --panel:#161b22; --line:#30363d; --txt:#e6edf3; --dim:#8b949e; --green:#3fb950; --yellow:#d29922; --red:#f85149; --blue:#58a6ff; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--txt);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans KR","Apple SD Gothic Neo",sans-serif;
+    overscroll-behavior:none; touch-action:manipulation; }
+  body { display:flex; justify-content:center; padding:env(safe-area-inset-top) 16px env(safe-area-inset-bottom); }
+  main { width:100%; max-width:440px; display:flex; flex-direction:column; gap:14px; padding:18px 0; min-height:100%; }
+  h1 { margin:0; font-size:22px; letter-spacing:-.5px; }
+  h1 small { display:block; margin-top:4px; font-size:13px; font-weight:400; color:var(--dim); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:16px; }
+  .screen { display:none; flex-direction:column; gap:14px; flex:1; }
+  .screen.on { display:flex; }
+
+  /* 게이지 */
+  .gauge-wrap { display:flex; flex-direction:column; align-items:center; gap:10px; }
+  .gauge { position:relative; width:100%; height:64px; background:#0a0d12; border:2px solid var(--line); border-radius:14px; overflow:hidden; }
+  .gauge .fill { position:absolute; inset:0 auto 0 0; width:0%; background:var(--red); transition:background .2s; }
+  .gauge .fill::after { content:""; position:absolute; inset:0; background:linear-gradient(180deg,rgba(255,255,255,.25),transparent 55%); }
+  .gauge .pct { position:absolute; inset:0; display:grid; place-items:center; font-size:26px; font-weight:800; font-variant-numeric:tabular-nums; text-shadow:0 1px 6px rgba(0,0,0,.7); }
+  .phone { font-size:84px; line-height:1; user-select:none; transform-origin:50% 60%; }
+  .phone.shake { animation:wob .18s linear infinite; }
+  @keyframes wob { 0%{transform:rotate(-14deg) translateX(-6px)} 50%{transform:rotate(14deg) translateX(6px)} 100%{transform:rotate(-14deg) translateX(-6px)} }
+  .hint { text-align:center; color:var(--dim); font-size:14px; min-height:20px; }
+  .stats { display:flex; justify-content:space-around; font-size:13px; color:var(--dim); }
+  .stats b { color:var(--txt); font-size:16px; font-variant-numeric:tabular-nums; }
+
+  button { font:inherit; color:var(--txt); border:1px solid var(--line); background:var(--panel); border-radius:12px; padding:14px 16px; font-size:16px; font-weight:700; cursor:pointer; width:100%; user-select:none; -webkit-user-select:none; }
+  button:active { transform:scale(.98); }
+  button.primary { background:var(--green); border-color:var(--green); color:#04210d; font-size:18px; padding:18px; }
+  button.ghost { background:transparent; color:var(--dim); font-weight:500; font-size:14px; padding:10px; }
+  button.charge { background:#1f6feb; border-color:#1f6feb; font-size:20px; padding:22px; }
+  button.charge.sub { background:transparent; border-color:var(--line); color:var(--dim); font-size:15px; padding:14px; font-weight:600; }
+
+  .badge { display:inline-block; padding:3px 9px; border-radius:99px; font-size:12px; font-weight:700; border:1px solid var(--line); color:var(--dim); }
+  .badge.ok { color:var(--green); border-color:var(--green); }
+  .badge.btn { color:var(--blue); border-color:var(--blue); }
+
+  /* 결과 */
+  .confetti { text-align:center; font-size:46px; }
+  pre.commit { margin:0; padding:14px; background:#0a0d12; border:1px solid var(--line); border-radius:10px; font:13.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; white-space:pre-wrap; word-break:break-word; color:#c9d1d9; }
+  pre.commit .t { color:var(--green); font-weight:700; }
+  .row { display:flex; gap:10px; } .row button { flex:1; }
+  .toast { text-align:center; color:var(--green); font-size:14px; min-height:20px; }
+  footer { text-align:center; color:var(--dim); font-size:12px; margin-top:auto; }
+  body.flash .gauge { box-shadow:0 0 0 3px var(--green), 0 0 28px rgba(63,185,80,.6); }
+  body.flash { background:#10171f; }
+  @media (prefers-reduced-motion: reduce) { .phone.shake { animation:none; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>🫨 흔들어 커밋<small>폰을 흔들어 게이지를 100% 채우면 커밋 메시지가 나와요</small></h1>
+
+  <!-- 시작 -->
+  <section id="s-start" class="screen on">
+    <div class="card">
+      <p style="margin:0 0 8px;font-weight:700">이렇게 놀아요</p>
+      <p style="margin:0;color:var(--dim);font-size:14px;line-height:1.6">
+        1. 시작을 누르고 모션 권한을 허용<br>
+        2. 폰을 힘차게 흔들어 게이지 충전 (멈추면 줄어들어요)<br>
+        3. 100%가 되면 오늘의 커밋 메시지 완성<br>
+        <br>권한이 없거나 PC라면 <b style="color:var(--txt)">버튼 모드</b>로 바로 플레이할 수 있어요.
+      </p>
+    </div>
+    <div class="phone" style="text-align:center;margin:8px 0">📱</div>
+    <button id="btn-start" class="primary">시작하기 (흔들기 모드)</button>
+    <button id="btn-nosensor" class="ghost">권한 없이 버튼으로 플레이</button>
+  </section>
+
+  <!-- 게임 -->
+  <section id="s-play" class="screen">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <span id="mode-badge" class="badge">대기 중</span>
+      <span class="badge" id="vib-badge" style="display:none">진동 ON</span>
+    </div>
+    <div class="gauge-wrap">
+      <div id="phone" class="phone">📱</div>
+      <div class="gauge" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="gauge">
+        <div class="fill" id="fill"></div>
+        <div class="pct" id="pct">0%</div>
+      </div>
+    </div>
+    <div class="hint" id="hint">폰을 흔들어 보세요!</div>
+    <div class="stats">
+      <div>흔든 횟수<br><b id="st-shakes">0</b></div>
+      <div>경과 시간<br><b id="st-time">0.0s</b></div>
+      <div>최고 세기<br><b id="st-peak">0</b></div>
+    </div>
+    <button id="btn-charge" class="charge sub">👆 버튼으로 충전 (탭!)</button>
+    <button id="btn-quit" class="ghost">처음으로</button>
+  </section>
+
+  <!-- 결과 -->
+  <section id="s-done" class="screen">
+    <div class="confetti">🎉</div>
+    <div style="text-align:center;font-weight:800;font-size:20px">게이지 100% 달성!</div>
+    <div class="card">
+      <p style="margin:0 0 8px;color:var(--dim);font-size:13px">오늘의 커밋 메시지</p>
+      <pre class="commit" id="commit"></pre>
+    </div>
+    <div class="toast" id="toast"></div>
+    <div class="row">
+      <button id="btn-copy" class="primary" style="font-size:16px;padding:14px">📋 복사</button>
+      <button id="btn-reroll">🎲 다시 뽑기</button>
+    </div>
+    <button id="btn-again">한 판 더</button>
+  </section>
+
+  <footer>단일 HTML · 서버 없음 · 센서 데이터는 기기 밖으로 나가지 않아요</footer>
+</main>
+
+<script>
+(() => {
+  "use strict";
+  const $ = id => document.getElementById(id);
+  const screens = { start:$("s-start"), play:$("s-play"), done:$("s-done") };
+  const show = name => Object.entries(screens).forEach(([k, el]) => el.classList.toggle("on", k === name));
+
+  // ---- 튜닝 값 ----
+  const SHAKE_THRESHOLD = 12;   // 가속도 변화량이 이 값을 넘어야 "흔든 것"으로 침
+  const SHAKE_COUNT_AT  = 22;   // 이 이상이면 1회로 카운트
+  const GAIN_PER_UNIT   = 0.045;// 초과 변화량당 충전량
+  const DECAY_PER_SEC   = 9;    // 초당 감소량
+  const TAP_GAIN        = 6;    // 버튼 1회 충전량
+
+  const state = {
+    mode: null,        // "motion" | "button"
+    gauge: 0, running: false, started: 0,
+    shakes: 0, peak: 0, lastShake: 0, lastDeltaAt: 0,
+    prev: null, tapCount: 0, raf: 0, lastFrame: 0, sensorSeen: false,
+  };
+  const canVibrate = typeof navigator.vibrate === "function";
+  // 아이폰 등 진동 미지원 기기는 화면 번쩍임으로 대신 알려 줌
+  const buzz = p => {
+    document.body.classList.add("flash"); clearTimeout(buzz.t); buzz.t = setTimeout(() => document.body.classList.remove("flash"), 120);
+    if (canVibrate) try { navigator.vibrate(p); } catch (_) {}
+  };
+
+  // ---- UI 갱신 ----
+  function paint() {
+    const g = Math.max(0, Math.min(100, state.gauge));
+    $("fill").style.width = g + "%";
+    $("fill").style.background = g < 40 ? "var(--red)" : g < 75 ? "var(--yellow)" : "var(--green)";
+    $("pct").textContent = Math.floor(g) + "%";
+    $("gauge").setAttribute("aria-valuenow", Math.floor(g));
+    $("st-shakes").textContent = state.shakes + (state.tapCount ? "+" + state.tapCount : "");
+    $("st-time").textContent = (((performance.now() - state.started) / 1000) || 0).toFixed(1) + "s";
+    $("st-peak").textContent = Math.round(state.peak);
+  }
+  function setMode(mode) {
+    state.mode = mode;
+    const b = $("mode-badge"), c = $("btn-charge");
+    if (mode === "motion") {
+      b.textContent = "📳 흔들기 모드"; b.className = "badge ok";
+      c.className = "charge sub"; c.textContent = "👆 안 되면 버튼으로 충전 (탭!)";
+      $("hint").textContent = "폰을 힘차게 흔들어 보세요!";
+    } else {
+      b.textContent = "👆 버튼 모드"; b.className = "badge btn";
+      c.className = "charge"; c.textContent = "⚡ 충전! (빠르게 연타)";
+      $("hint").textContent = "버튼을 빠르게 두드려 게이지를 채우세요!";
+    }
+    const vb = $("vib-badge"); vb.style.display = "";
+    vb.textContent = canVibrate ? "진동 ON" : "진동 미지원 · 화면 효과로 대체";
+  }
+
+  // ---- 충전 ----
+  function charge(amount) {
+    if (!state.running) return;
+    state.gauge = Math.min(100, state.gauge + amount);
+    if (state.gauge >= 100) win();
+  }
+
+  // ---- 센서 ----
+  function onMotion(e) {
+    const a = e.accelerationIncludingGravity;
+    if (!a || a.x == null || a.y == null || a.z == null) return;
+    state.sensorSeen = true;
+    if (state.mode !== "motion" || !state.running) { state.prev = null; return; }
+    if (state.prev) {
+      const d = Math.abs(a.x - state.prev.x) + Math.abs(a.y - state.prev.y) + Math.abs(a.z - state.prev.z);
+      if (d > state.peak) state.peak = d;
+      if (d > SHAKE_THRESHOLD) {
+        charge((d - SHAKE_THRESHOLD) * GAIN_PER_UNIT);
+        if (!state.running) return; // 방금 100%가 되어 승리 처리됨 → 흔들림 진동이 승리 진동을 덮지 않게
+        const now = performance.now();
+        if (d > SHAKE_COUNT_AT && now - state.lastShake > 140) {
+          state.lastShake = now; state.shakes++;
+          buzz(18);
+          $("phone").classList.add("shake");
+          clearTimeout(onMotion.t); onMotion.t = setTimeout(() => $("phone").classList.remove("shake"), 250);
+        }
+      }
+    }
+    state.prev = { x:a.x, y:a.y, z:a.z };
+  }
+
+  async function askMotionPermission() {
+    // iOS 13+ : 사용자 제스처 안에서 requestPermission 호출 필요
+    const DME = window.DeviceMotionEvent;
+    if (!DME) return "unsupported";
+    if (typeof DME.requestPermission === "function") {
+      try { return (await DME.requestPermission()) === "granted" ? "granted" : "denied"; }
+      catch (_) { return "denied"; }
+    }
+    return "granted"; // Android 등: 별도 권한창 없음
+  }
+
+  let listening = false;
+  function listen() { if (!listening) { window.addEventListener("devicemotion", onMotion); listening = true; } }
+
+  // ---- 게임 흐름 ----
+  function begin(mode) {
+    Object.assign(state, { gauge:0, running:true, started:performance.now(), shakes:0, peak:0, tapCount:0, prev:null, lastFrame:performance.now() });
+    show("play"); setMode(mode); paint();
+    cancelAnimationFrame(state.raf);
+    state.raf = requestAnimationFrame(loop);
+  }
+  function loop(t) {
+    if (!state.running) return;
+    const dt = Math.min(0.1, (t - state.lastFrame) / 1000); state.lastFrame = t;
+    if (state.gauge > 0) state.gauge = Math.max(0, state.gauge - DECAY_PER_SEC * dt);
+    paint();
+    state.raf = requestAnimationFrame(loop);
+  }
+
+  async function startMotion() {
+    $("btn-start").disabled = true;
+    const perm = await askMotionPermission();
+    $("btn-start").disabled = false;
+    if (perm !== "granted") {
+      begin("button");
+      $("hint").textContent = perm === "denied"
+        ? "모션 권한이 거절돼서 버튼 모드로 시작했어요. 버튼을 두드리세요!"
+        : "이 기기는 모션 센서가 없어 버튼 모드로 시작했어요.";
+      return;
+    }
+    state.sensorSeen = false; state.prev = null;
+    listen(); begin("motion");
+    // 권한은 있는데 센서 값이 안 오는 경우(PC·일부 브라우저) → 버튼 모드로 자동 전환
+    setTimeout(() => {
+      if (state.running && state.mode === "motion" && !state.sensorSeen) {
+        setMode("button");
+        $("hint").textContent = "센서 신호가 없어 버튼 모드로 바꿨어요. 버튼을 두드리세요!";
+      }
+    }, 1500);
+  }
+
+  function tap() {
+    if (!state.running) return;
+    state.tapCount++; state.peak = Math.max(state.peak, 0);
+    buzz(12); charge(TAP_GAIN);
+  }
+
+  // ---- 커밋 메시지 ----
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+  const TYPES = [
+    ["feat",     ["게이지","배포","버튼","로그인","검색","알림","테마"]],
+    ["fix",      ["버그","캐시","레이아웃","타이머","상태","오타","빌드"]],
+    ["perf",     ["렌더링","로딩","번들","쿼리","이미지"]],
+    ["refactor", ["구조","네이밍","모듈","스타일","폴더"]],
+    ["chore",    ["의존성","설정","CI","린트","문서"]],
+  ];
+  const SUBJ = {
+    feat:     ["손목 힘으로 {s} 기능 추가","흔들면 동작하는 {s} 구현","{s} 첫 버전 완성","{s} 기능을 일단 붙임 (나중에 고칠 예정)"],
+    fix:      ["월요일에만 터지던 {s} 문제 수정","{s} 때문에 새벽에 깨던 문제 해결","재현 안 되던 {s} 오류를 재현해서 고침","{s} 버그 박멸 (아마도)"],
+    perf:     ["{s} 속도를 흔들림 없이 개선","{s} 최적화로 체감 두 배 빨라짐","{s} 병목 제거"],
+    refactor: ["{s} 정리: 어제의 나를 용서하며","{s}를 읽을 수 있는 코드로 교체","{s} 분리, 이제 건드려도 안 무서움"],
+    chore:    ["{s} 업데이트로 경고 메시지 잠재움","{s} 정리 (아무도 안 시켰지만)","{s} 손봄"],
+  };
+  const BODY = [
+    "흔들면서 작성함. 손목 건강 주의.","테스트는 폰을 흔들어서 통과시켰다.","리뷰어님, 이건 진동 때문에 생긴 오타가 아닙니다.",
+    "내일의 내가 알아서 하겠지.","커밋 메시지 길이는 게이지로 결정되었습니다.","이 변경은 힘으로 밀어붙였습니다.",
+  ];
+  let lastResult = null;
+  function makeCommit() {
+    const [type, scopes] = pick(TYPES);
+    const scope = pick(scopes);
+    const subject = pick(SUBJ[type]).replace("{s}", scope);
+    const secs = ((state.finishedAt - state.started) / 1000).toFixed(1);
+    const how = state.mode === "motion"
+      ? `흔든 횟수 ${state.shakes}회${state.tapCount ? ` + 탭 ${state.tapCount}회` : ""}`
+      : `버튼 탭 ${state.tapCount}회`;
+    const msg = `${type}(${scope}): ${subject}\n\n${pick(BODY)}\n\n- 게이지 100% / ${secs}초\n- ${how}\n- 최고 세기 ${Math.round(state.peak)}`;
+    lastResult = msg;
+    const [head, ...rest] = msg.split("\n");
+    const pre = $("commit"); pre.textContent = "";
+    const t = document.createElement("span"); t.className = "t"; t.textContent = head;
+    pre.append(t, document.createTextNode("\n" + rest.join("\n")));
+    return msg;
+  }
+  function rerollSubject() {
+    // 같은 기록으로 문구만 새로 뽑기
+    makeCommit();
+  }
+
+  function win() {
+    state.running = false; state.finishedAt = performance.now();
+    cancelAnimationFrame(state.raf);
+    $("phone").classList.remove("shake");
+    state.gauge = 100; paint();
+    buzz([80, 60, 80, 60, 200]);
+    makeCommit(); $("toast").textContent = "";
+    show("done");
+  }
+
+  async function copy() {
+    const text = lastResult || "";
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; }
+    catch (_) {
+      const ta = document.createElement("textarea");
+      ta.value = text; ta.style.cssText = "position:fixed;opacity:0"; document.body.appendChild(ta);
+      ta.select(); try { ok = document.execCommand("copy"); } catch (_) {} ta.remove();
+    }
+    $("toast").textContent = ok ? "복사했어요! 터미널에서 git commit -m 에 붙여 넣으세요." : "복사 실패 — 글자를 길게 눌러 직접 복사해 주세요.";
+  }
+
+  // ---- 이벤트 ----
+  $("btn-start").addEventListener("click", startMotion);
+  $("btn-nosensor").addEventListener("click", () => begin("button"));
+  // 연타 반응을 위해 pointerdown 사용 (스크롤·더블탭 줌 방지)
+  $("btn-charge").addEventListener("pointerdown", e => { e.preventDefault(); tap(); });
+  $("btn-charge").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tap(); } });
+  document.addEventListener("keydown", e => { if (e.code === "Space" && state.running && e.target.tagName !== "BUTTON") { e.preventDefault(); tap(); } });
+  $("btn-quit").addEventListener("click", () => { state.running = false; cancelAnimationFrame(state.raf); show("start"); });
+  $("btn-copy").addEventListener("click", copy);
+  $("btn-reroll").addEventListener("click", () => { rerollSubject(); $("toast").textContent = ""; });
+  $("btn-again").addEventListener("click", () => { show("start"); });
+
+  // 테스트·디버그용 훅
+  window.__game = { state, onMotion, win };
+})();
+</script>
+</body>
+</html>
