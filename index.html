@@ -42,6 +42,10 @@
   .lv { display:flex; gap:10px; } .lv button { padding:12px; font-size:15px; }
   .lv button.sel { border-color:var(--green); color:var(--green); background:rgba(63,185,80,.12); }
   .lv button.sel.hard { border-color:var(--red); color:var(--red); background:rgba(248,81,73,.12); }
+  .gauge .zone { position:absolute; top:0; bottom:0; left:90%; right:0; display:none; background:repeating-linear-gradient(135deg,rgba(255,255,255,.16) 0 6px,transparent 6px 12px); border-left:2px dashed #fff; z-index:1; pointer-events:none; }
+  .gauge.precise .zone { display:block; }
+  .gauge.over { border-color:var(--red); box-shadow:0 0 18px rgba(248,81,73,.7); }
+  .gauge .pct { z-index:2; }
   .lvdesc { text-align:center; color:var(--dim); font-size:13px; min-height:18px; margin-top:-6px; }
   .badge.hard { color:var(--red); border-color:var(--red); }
   .badge { display:inline-block; padding:3px 9px; border-radius:99px; font-size:12px; font-weight:700; border:1px solid var(--line); color:var(--dim); }
@@ -79,6 +83,7 @@
     <div class="lv" id="lv">
       <button type="button" data-lv="normal" class="sel">🙂 NORMAL</button>
       <button type="button" data-lv="hard">🔥 HARD</button>
+      <button type="button" data-lv="precise">🎯 딱 맞추기</button>
     </div>
     <div class="lvdesc" id="lvdesc">보통 세기로 흔들면 금방 차요</div>
     <button id="btn-start" class="primary">시작하기 (흔들기 모드)</button>
@@ -94,6 +99,7 @@
     <div class="gauge-wrap">
       <div id="phone" class="phone">📱</div>
       <div class="gauge" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="gauge">
+        <div class="zone"></div>
         <div class="fill" id="fill"></div>
         <div class="pct" id="pct">0%</div>
       </div>
@@ -106,6 +112,18 @@
     </div>
     <button id="btn-charge" class="charge sub">👆 버튼으로 충전 (탭!)</button>
     <button id="btn-quit" class="ghost">처음으로</button>
+  </section>
+
+  <!-- 실패 (딱 맞추기 모드) -->
+  <section id="s-fail" class="screen">
+    <div class="confetti">💥</div>
+    <div style="text-align:center;font-weight:800;font-size:20px">100%를 넘겨서 터졌어요!</div>
+    <div class="card">
+      <p style="margin:0 0 8px;color:var(--dim);font-size:13px">실패 기념 커밋 메시지 (되돌리기)</p>
+      <pre class="commit" id="commit-fail"></pre>
+    </div>
+    <button id="btn-retry" class="primary" style="font-size:16px;padding:14px">🎯 다시 도전</button>
+    <button id="btn-fail-home">처음으로</button>
   </section>
 
   <!-- 결과 -->
@@ -131,13 +149,14 @@
 (() => {
   "use strict";
   const $ = id => document.getElementById(id);
-  const screens = { start:$("s-start"), play:$("s-play"), done:$("s-done") };
+  const screens = { start:$("s-start"), play:$("s-play"), done:$("s-done"), fail:$("s-fail") };
   const show = name => Object.entries(screens).forEach(([k, el]) => el.classList.toggle("on", k === name));
 
   // ---- 튜닝 값 ----
   const SHAKE_COUNT_AT  = 22;   // 이 이상이면 1회로 카운트
   const LEVELS = {
     normal: { name:"NORMAL", thr:12, gain:0.045, decay:9,  tap:6,   desc:"보통 세기로 흔들면 금방 차요" },
+    precise:{ name:"딱 맞추기", thr:12, gain:0.03, decay:10, tap:4, precise:true, desc:"게이지가 100%를 넘으면 실패! 90~100% 칸에 1.5초 동안 머물러야 성공해요" },
     hard:   { name:"HARD",   thr:16, gain:0.016, decay:12, tap:2.5, desc:"웬만큼 흔들어도 거의 안 올라가요. 온 힘을 다해 흔들어야 해요!" },
   };
   let LV = LEVELS.normal;       // 현재 난이도
@@ -146,7 +165,7 @@
     mode: null,        // "motion" | "button"
     gauge: 0, running: false, started: 0,
     shakes: 0, peak: 0, lastShake: 0, lastDeltaAt: 0,
-    prev: null, tapCount: 0, raf: 0, lastFrame: 0, sensorSeen: false,
+    prev: null, tapCount: 0, hold: 0, raf: 0, lastFrame: 0, sensorSeen: false,
   };
   const canVibrate = typeof navigator.vibrate === "function";
   // 아이폰 등 진동 미지원 기기는 화면 번쩍임으로 대신 알려 줌
@@ -159,7 +178,8 @@
   function paint() {
     const g = Math.max(0, Math.min(100, state.gauge));
     $("fill").style.width = g + "%";
-    $("fill").style.background = g < 40 ? "var(--red)" : g < 75 ? "var(--yellow)" : "var(--green)";
+    $("fill").style.background = LV.precise ? (g >= 90 ? "var(--green)" : "var(--yellow)") : g < 40 ? "var(--red)" : g < 75 ? "var(--yellow)" : "var(--green)";
+    $("gauge").classList.toggle("precise", !!LV.precise);
     $("pct").textContent = Math.floor(g) + "%";
     $("gauge").setAttribute("aria-valuenow", Math.floor(g));
     $("st-shakes").textContent = state.shakes + (state.tapCount ? "+" + state.tapCount : "");
@@ -172,11 +192,11 @@
     if (mode === "motion") {
       b.textContent = "📳 흔들기 모드"; b.className = "badge ok";
       c.className = "charge sub"; c.textContent = "👆 안 되면 버튼으로 충전 (탭!)";
-      $("hint").textContent = LV === LEVELS.hard ? "HARD: 온 힘으로 흔들어야 올라가요!" : "폰을 힘차게 흔들어 보세요!";
+      $("hint").textContent = LV.precise ? "90~100% 칸에 맞춰 1.5초 버티세요. 넘치면 실패!" : LV === LEVELS.hard ? "HARD: 온 힘으로 흔들어야 올라가요!" : "폰을 힘차게 흔들어 보세요!";
     } else {
       b.textContent = "👆 버튼 모드"; b.className = "badge btn";
       c.className = "charge"; c.textContent = "⚡ 충전! (빠르게 연타)";
-      $("hint").textContent = LV === LEVELS.hard ? "HARD: 쉬지 말고 아주 빠르게 연타하세요!" : "버튼을 빠르게 두드려 게이지를 채우세요!";
+      $("hint").textContent = LV.precise ? "연타로 90~100% 칸에 맞춰 1.5초 버티세요. 넘치면 실패!" : LV === LEVELS.hard ? "HARD: 쉬지 말고 아주 빠르게 연타하세요!" : "버튼을 빠르게 두드려 게이지를 채우세요!";
     }
     const lb = $("lv-badge"); lb.textContent = LV.name; lb.className = "badge" + (LV === LEVELS.hard ? " hard" : "");
     const vb = $("vib-badge"); vb.style.display = "";
@@ -186,6 +206,11 @@
   // ---- 충전 ----
   function charge(amount) {
     if (!state.running) return;
+    if (LV.precise) {                       // 딱 맞추기: 100% 초과 = 즉시 실패, 성공은 loop()에서 판정
+      state.gauge = Math.min(140, state.gauge + amount);
+      if (state.gauge > 100) lose();
+      return;
+    }
     state.gauge = Math.min(100, state.gauge + amount);
     if (state.gauge >= 100) win();
   }
@@ -230,7 +255,7 @@
 
   // ---- 게임 흐름 ----
   function begin(mode) {
-    Object.assign(state, { gauge:0, running:true, started:performance.now(), shakes:0, peak:0, tapCount:0, prev:null, lastFrame:performance.now() });
+    Object.assign(state, { gauge:0, running:true, started:performance.now(), shakes:0, peak:0, tapCount:0, hold:0, prev:null, lastFrame:performance.now() });
     show("play"); setMode(mode); paint();
     cancelAnimationFrame(state.raf);
     state.raf = requestAnimationFrame(loop);
@@ -239,6 +264,12 @@
     if (!state.running) return;
     const dt = Math.min(0.1, (t - state.lastFrame) / 1000); state.lastFrame = t;
     if (state.gauge > 0) state.gauge = Math.max(0, state.gauge - LV.decay * dt);
+    if (LV.precise) {
+      const inBand = state.gauge >= 90 && state.gauge <= 100;
+      state.hold = inBand ? state.hold + dt : 0;
+      $("hint").textContent = inBand ? "좋아요! 유지 중… " + state.hold.toFixed(1) + " / 1.5초" : "90~100% 칸에 맞춰 1.5초 버티세요. 넘치면 실패!";
+      if (state.hold >= 1.5) { win(); return; }
+    }
     paint();
     state.raf = requestAnimationFrame(loop);
   }
@@ -300,7 +331,7 @@
     const how = state.mode === "motion"
       ? `흔든 횟수 ${state.shakes}회${state.tapCount ? ` + 탭 ${state.tapCount}회` : ""}`
       : `버튼 탭 ${state.tapCount}회`;
-    const msg = `${type}(${scope}): ${subject}\n\n${pick(BODY)}\n\n- 난이도 ${LV.name}\n- 게이지 100% / ${secs}초\n- ${how}\n- 최고 세기 ${Math.round(state.peak)}`;
+    const msg = `${type}(${scope}): ${subject}\n\n${pick(BODY)}\n\n- 난이도 ${LV.name}\n- ${LV.precise ? "90~100% 칸 1.5초 유지" : "게이지 100%"} / ${secs}초\n- ${how}\n- 최고 세기 ${Math.round(state.peak)}`;
     lastResult = msg;
     const [head, ...rest] = msg.split("\n");
     const pre = $("commit"); pre.textContent = "";
@@ -323,6 +354,24 @@
     show("done");
   }
 
+  const REVERT = [
+    "{s} 과열로 터져서 되돌림", "{s} 욕심내다 100% 초과, 롤백", "{s} 변경이 선을 넘어서 취소", "{s} 힘 조절 실패 — 없던 일로",
+  ];
+  function lose() {
+    state.running = false; cancelAnimationFrame(state.raf);
+    $("phone").classList.remove("shake");
+    $("gauge").classList.add("over"); setTimeout(() => $("gauge").classList.remove("over"), 600);
+    buzz([300, 80, 300]);
+    const scope = pick(pick(TYPES)[1]);
+    const secs = ((performance.now() - state.started) / 1000).toFixed(1);
+    const head = `revert(${scope}): ${pick(REVERT).replace("{s}", scope)}`;
+    const rest = `\n\n- 게이지 ${Math.floor(state.gauge)}% (100% 초과)\n- ${secs}초 만에 폭발\n- 다음엔 살살 흔들자`;
+    const pre = $("commit-fail"); pre.textContent = "";
+    const t = document.createElement("span"); t.className = "t"; t.style.color = "var(--red)"; t.textContent = head;
+    pre.append(t, document.createTextNode(rest));
+    setTimeout(() => show("fail"), 700);
+  }
+
   async function copy() {
     const text = lastResult || "";
     let ok = false;
@@ -340,6 +389,7 @@
     LV = LEVELS[b.dataset.lv];
     document.querySelectorAll("#lv button").forEach(x => x.className = x === b ? "sel" + (b.dataset.lv === "hard" ? " hard" : "") : "");
     $("lvdesc").textContent = LV.desc;
+    document.querySelectorAll("#lv button").forEach(x => x.classList.toggle("hard", x === b && b.dataset.lv !== "normal"));
   }));
   $("btn-start").addEventListener("click", startMotion);
   $("btn-nosensor").addEventListener("click", () => begin("button"));
@@ -350,6 +400,8 @@
   $("btn-quit").addEventListener("click", () => { state.running = false; cancelAnimationFrame(state.raf); show("start"); });
   $("btn-copy").addEventListener("click", copy);
   $("btn-reroll").addEventListener("click", () => { rerollSubject(); $("toast").textContent = ""; });
+  $("btn-retry").addEventListener("click", () => begin(state.mode));
+  $("btn-fail-home").addEventListener("click", () => show("start"));
   $("btn-again").addEventListener("click", () => { show("start"); });
 
   // 테스트·디버그용 훅
